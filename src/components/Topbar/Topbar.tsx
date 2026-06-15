@@ -5,13 +5,15 @@ import AddCircleIcon from '@mui/icons-material/AddCircle';
 import ExpandMoreIcon from '@mui/icons-material/ExpandMore';
 import CloseIcon from '@mui/icons-material/Close';
 import MicIcon from '@mui/icons-material/Mic';
-import { addIconButton, amtTextField, buttonStyle, CustomFormControl, CustomFormControlRadio, modalActions, modalPrimaryButton, modalSecondaryButton, quickAddActions, quickAddCard, quickAddMeta, quickAddRow, templateCard, templateCardActions, templateList, templateSection, title, topbarStack } from './styles';
+import EditOutlinedIcon from '@mui/icons-material/EditOutlined';
+import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
+import { addIconButton, amtTextField, buttonStyle, CustomFormControl, CustomFormControlRadio, modalActions, modalPrimaryButton, quickAddActions, quickAddCard, quickAddMeta, quickAddRow, templateCard, templateCardActions, templateList, templateSection, title, topbarStack } from './styles';
 import { Box, Button, FormControlLabel, FormLabel, InputLabel, MenuItem, Radio, RadioGroup, Select, SelectChangeEvent, TextField, Typography } from '@mui/material'
 import Slide, { SlideProps } from '@mui/material/Slide';
 import { TransactionData } from '@/types/transaction';
 import { buildQuickAddDraft } from '@/utils/quickAdd';
 import { submitTransaction } from '@/utils/transactions';
-import { buildManualTemplate, TEMPLATE_STORAGE_KEY, TransactionTemplate } from '@/utils/templates';
+import { dedupeTemplates, TEMPLATE_STORAGE_KEY, TransactionTemplate } from '@/utils/templates';
 
 function SlideTransition(props: React.JSX.IntrinsicAttributes & SlideProps) {
   return <Slide {...props} direction="up" />;
@@ -92,8 +94,6 @@ const Topbar: React.FC<AddTransactionProps> = ({ onTransactionAdded, transaction
   const [quickInput, setQuickInput] = React.useState('');
   const [quickPaymentOverride, setQuickPaymentOverride] = React.useState('');
   const [templates, setTemplates] = React.useState<TransactionTemplate[]>([]);
-  const [templateName, setTemplateName] = React.useState('');
-  const [mobileAdvancedOpen, setMobileAdvancedOpen] = React.useState(false);
   const [mobileFavoritesExpanded, setMobileFavoritesExpanded] = React.useState(false);
   const [voiceSupported, setVoiceSupported] = React.useState(false);
   const [isListening, setIsListening] = React.useState(false);
@@ -104,7 +104,6 @@ const Topbar: React.FC<AddTransactionProps> = ({ onTransactionAdded, transaction
   const handleOpen = () => setOpen(true);
   const handleClose = () => {
     resetStates();
-    setMobileAdvancedOpen(false);
     setOpen(false);
   };
   const resetStates = () => {
@@ -136,17 +135,32 @@ const Topbar: React.FC<AddTransactionProps> = ({ onTransactionAdded, transaction
       return;
     }
 
-    const storedTemplates = window.localStorage.getItem(TEMPLATE_STORAGE_KEY);
-    if (!storedTemplates) {
-      return;
-    }
+    const loadTemplates = async () => {
+      const storedTemplates = window.localStorage.getItem(TEMPLATE_STORAGE_KEY);
+      let parsedTemplates: TransactionTemplate[] = [];
 
-    try {
-      const parsedTemplates = JSON.parse(storedTemplates) as TransactionTemplate[];
-      setTemplates(parsedTemplates);
-    } catch {
-      setTemplates([]);
-    }
+      if (storedTemplates) {
+        try {
+          parsedTemplates = JSON.parse(storedTemplates) as TransactionTemplate[];
+        } catch {
+          parsedTemplates = [];
+        }
+      }
+
+      try {
+        const response = await fetch('/api/favorites', { cache: 'no-store' });
+        if (!response.ok) {
+          throw new Error('Failed to load persistent favorites');
+        }
+
+        const persistentTemplates = (await response.json()) as TransactionTemplate[];
+        setTemplates(dedupeTemplates([...persistentTemplates, ...parsedTemplates]));
+      } catch {
+        setTemplates(parsedTemplates);
+      }
+    };
+
+    void loadTemplates();
   }, []);
 
   React.useEffect(() => {
@@ -190,22 +204,6 @@ const Topbar: React.FC<AddTransactionProps> = ({ onTransactionAdded, transaction
   const handleMessageChange = (event: React.ChangeEvent<HTMLInputElement>) => {
     setMessage(event.target.value);
   };
-  const mobileCategoryShortcuts = React.useMemo(() => {
-    const counts = transactions
-      .filter((transaction) => transaction['Expense/Income'] === 'Expense')
-      .reduce<Record<string, number>>((acc, transaction) => {
-        acc[transaction.Category] = (acc[transaction.Category] || 0) + 1;
-        return acc;
-      }, {});
-
-    const ranked = Object.entries(counts)
-      .sort(([, a], [, b]) => b - a)
-      .map(([categoryName]) => categoryName);
-
-    const merged = [...ranked, ...categories];
-    return Array.from(new Set(merged)).slice(0, 5);
-  }, [transactions]);
-
   const quickDraft = React.useMemo(() => {
     const draft = buildQuickAddDraft(quickInput, transactions);
 
@@ -215,84 +213,10 @@ const Topbar: React.FC<AddTransactionProps> = ({ onTransactionAdded, transaction
     };
   }, [quickInput, quickPaymentOverride, transactions]);
 
-  const addManualTemplate = (template: TransactionTemplate) => {
-    setTemplates((currentTemplates) => {
-      const duplicate = currentTemplates.some(
-        (currentTemplate) =>
-          currentTemplate.name.toLowerCase() === template.name.toLowerCase() &&
-          currentTemplate.message.toLowerCase() === template.message.toLowerCase() &&
-          currentTemplate.modeOfPayment === template.modeOfPayment &&
-          currentTemplate.category === template.category
-      );
-
-      if (duplicate) {
-        setSnackbarMessage('That favorite template already exists');
-        setSnackbarType('error');
-        setSnackbarOpen(true);
-        return currentTemplates;
-      }
-
-      return [template, ...currentTemplates];
-    });
-  };
-
-  const saveQuickDraftAsTemplate = () => {
-    if (!quickDraft.note.trim()) {
-      setSnackbarMessage('Add a quick-add note before saving a favorite');
-      setSnackbarType('error');
-      setSnackbarOpen(true);
-      return;
-    }
-
-    const newTemplate = buildManualTemplate({
-      name: templateName.trim() || quickDraft.note,
-      amount: quickDraft.amount,
-      category: quickDraft.category,
-      modeOfPayment: quickDraft.paymentMethod,
-      salaryBifercationCat: quickDraft.salaryCategory,
-      message: quickDraft.note,
-    });
-
-    addManualTemplate(newTemplate);
-    setTemplateName('');
-    setSnackbarMessage('Favorite template saved');
-    setSnackbarType('success');
-    setSnackbarOpen(true);
-  };
-
-  const saveModalDraftAsTemplate = () => {
-    const resolvedMessage = message.trim();
-    const resolvedAmount = amount === '' ? null : Number(amount);
-
-    if (!resolvedMessage) {
-      setSnackbarMessage('Add a message in the full form before saving a favorite');
-      setSnackbarType('error');
-      setSnackbarOpen(true);
-      return;
-    }
-
-    if (!category || !paymentMethod || !salCat) {
-      setSnackbarMessage('Select category, payment method, and salary category before saving a favorite');
-      setSnackbarType('error');
-      setSnackbarOpen(true);
-      return;
-    }
-
-    const newTemplate = buildManualTemplate({
-      name: templateName.trim() || resolvedMessage,
-      amount: Number.isFinite(resolvedAmount) ? resolvedAmount : null,
-      category,
-      modeOfPayment: paymentMethod,
-      salaryBifercationCat: salCat,
-      message: resolvedMessage,
-    });
-
-    addManualTemplate(newTemplate);
-    setTemplateName('');
-    setSnackbarMessage('Favorite template saved from full form');
-    setSnackbarType('success');
-    setSnackbarOpen(true);
-  };
+  const favoriteTemplates = React.useMemo(
+    () => templates.filter((template) => template.isFavorite),
+    [templates]
+  );
 
   const applyTemplate = (template: TransactionTemplate) => {
     const inputParts = [template.amount ?? '', template.message, template.modeOfPayment === 'Credit Card' ? 'cc' : template.modeOfPayment.toLowerCase()]
@@ -300,6 +224,35 @@ const Topbar: React.FC<AddTransactionProps> = ({ onTransactionAdded, transaction
       .join(' ');
     setQuickInput(inputParts.trim());
     setQuickPaymentOverride(template.modeOfPayment);
+  };
+
+  const submitTemplateNow = async (template: TransactionTemplate) => {
+    if (template.amount === null) {
+      applyTemplate(template);
+      setSnackbarMessage(`Added ${template.name} to quick add so you can enter the amount`);
+      setSnackbarType('success');
+      setSnackbarOpen(true);
+      return;
+    }
+
+    try {
+      await submitTransaction({
+        amount: template.amount,
+        transactionType: template.transactionType,
+        paymentMethod: template.modeOfPayment,
+        category: template.category,
+        message: template.message,
+        salaryCategory: template.salaryBifercationCat,
+      });
+      setSnackbarMessage(`${template.name} added successfully`);
+      setSnackbarType('success');
+      setSnackbarOpen(true);
+      onTransactionAdded();
+    } catch (error) {
+      setSnackbarMessage(`Error: ${error}`);
+      setSnackbarType('error');
+      setSnackbarOpen(true);
+    }
   };
 
   const editTemplate = (template: TransactionTemplate) => {
@@ -310,13 +263,42 @@ const Topbar: React.FC<AddTransactionProps> = ({ onTransactionAdded, transaction
     setSplitAmount(0);
     setMessage(template.message);
     setTransactionType(template.transactionType);
-    setMobileAdvancedOpen(true);
     setOpen(true);
   };
 
   const deleteTemplate = (templateId: string) => {
     setTemplates((currentTemplates) => currentTemplates.filter((template) => template.id !== templateId));
+    void fetch(`/api/favorites?id=${encodeURIComponent(templateId)}`, { method: 'DELETE' });
   };
+
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars
+  const renderTemplateCard = (template: TransactionTemplate) => (
+    <Box key={template.id} sx={templateCard}>
+      <Typography variant="subtitle1" sx={{ color: '#f2f2f2', fontWeight: 700 }}>
+        {template.name}
+      </Typography>
+      <Typography variant="body2" sx={{ color: '#a3a3a3', marginTop: '0.35rem' }}>
+        {template.amount !== null ? `₹${template.amount} · ` : ''}{template.message}
+      </Typography>
+      <Box sx={quickAddMeta}>
+        <Chip label={template.category} size="small" sx={{ backgroundColor: '#ef4444', color: '#fff' }} />
+        <Chip label={template.modeOfPayment} size="small" sx={{ backgroundColor: '#374151', color: '#fff' }} />
+      </Box>
+      <Box sx={templateCardActions}>
+        <Button variant="contained" sx={{ ...buttonStyle, marginTop: 0, width: 'auto', minWidth: '112px' }} onClick={() => submitTemplateNow(template)}>
+          Use Now
+        </Button>
+        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25, marginLeft: 'auto' }}>
+          <IconButton aria-label={`edit ${template.name}`} size="small" sx={{ color: '#f2f2f2' }} onClick={() => editTemplate(template)}>
+            <EditOutlinedIcon fontSize="small" />
+          </IconButton>
+          <IconButton aria-label={`delete ${template.name}`} size="small" sx={{ color: '#ef4444' }} onClick={() => deleteTemplate(template.id)}>
+            <DeleteOutlineIcon fontSize="small" />
+          </IconButton>
+        </Box>
+      </Box>
+    </Box>
+  );
 
   const openModalWithQuickDraft = () => {
     setCategory(quickDraft.category);
@@ -326,7 +308,6 @@ const Topbar: React.FC<AddTransactionProps> = ({ onTransactionAdded, transaction
     setSplitAmount(0);
     setMessage(quickDraft.note);
     setTransactionType('Expense');
-    setMobileAdvancedOpen(false);
     setOpen(true);
   };
 
@@ -459,39 +440,6 @@ const Topbar: React.FC<AddTransactionProps> = ({ onTransactionAdded, transaction
     recognition.start();
   };
 
-  const renderChoiceChips = (
-    options: string[],
-    value: string,
-    onSelect: (nextValue: string) => void,
-    activeColor: string
-  ) => (
-    <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
-      {options.map((option) => (
-        <Button
-          key={option}
-          variant={value === option ? 'contained' : 'outlined'}
-          onClick={() => onSelect(option)}
-          sx={{
-            borderRadius: '999px',
-            minHeight: '42px',
-            textTransform: 'none',
-            fontWeight: 600,
-            paddingX: 1.5,
-            color: value === option ? '#04130a' : '#f2f2f2',
-            borderColor: '#3f3f46',
-            backgroundColor: value === option ? activeColor : 'transparent',
-            '&:hover': {
-              borderColor: activeColor,
-              backgroundColor: value === option ? activeColor : '#18181b',
-            },
-          }}
-        >
-          {option}
-        </Button>
-      ))}
-    </Box>
-  );
-
   return (
     <div>
       <Stack direction="row" sx={topbarStack}>
@@ -619,9 +567,6 @@ const Topbar: React.FC<AddTransactionProps> = ({ onTransactionAdded, transaction
               <Button variant="text" sx={{ color: '#f2f2f2' }} onClick={openModalWithQuickDraft}>
                 Edit Details
               </Button>
-              <Button variant="text" sx={{ color: '#22c55e' }} onClick={saveQuickDraftAsTemplate}>
-                Save Template
-              </Button>
             </Box>
           </Box>
         )}
@@ -655,12 +600,12 @@ const Topbar: React.FC<AddTransactionProps> = ({ onTransactionAdded, transaction
                   )}
                 </Box>
                 <Box sx={templateList}>
-                  {templates.length === 0 ? (
+                  {favoriteTemplates.length === 0 ? (
                     <Typography variant="body2" sx={{ color: '#a3a3a3' }}>
-                      Save a quick-add draft as a template to start building your favorites list.
+                      Approve a suggestion or save a quick-add draft to start building your favorites list.
                     </Typography>
                   ) : (
-                    templates.map((template) => (
+                    favoriteTemplates.map((template) => (
                       <Box key={template.id} sx={templateCard}>
                         <Typography variant="subtitle1" sx={{ color: '#f2f2f2', fontWeight: 700 }}>
                           {template.name}
@@ -673,15 +618,17 @@ const Topbar: React.FC<AddTransactionProps> = ({ onTransactionAdded, transaction
                           <Chip label={template.modeOfPayment} size="small" sx={{ backgroundColor: '#374151', color: '#fff' }} />
                         </Box>
                         <Box sx={templateCardActions}>
-                          <Button variant="contained" sx={{ ...buttonStyle, marginTop: 0, width: 'auto' }} onClick={() => applyTemplate(template)}>
+                          <Button variant="contained" sx={{ ...buttonStyle, marginTop: 0, width: 'auto', minWidth: '112px' }} onClick={() => submitTemplateNow(template)}>
                             Use Now
                           </Button>
-                          <Button variant="text" sx={{ color: '#f2f2f2' }} onClick={() => editTemplate(template)}>
-                            Edit
-                          </Button>
-                          <Button variant="text" sx={{ color: '#ef4444' }} onClick={() => deleteTemplate(template.id)}>
-                            Delete
-                          </Button>
+                          <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25, marginLeft: 'auto' }}>
+                            <IconButton aria-label={`edit ${template.name}`} size="small" sx={{ color: '#f2f2f2' }} onClick={() => editTemplate(template)}>
+                              <EditOutlinedIcon fontSize="small" />
+                            </IconButton>
+                            <IconButton aria-label={`delete ${template.name}`} size="small" sx={{ color: '#ef4444' }} onClick={() => deleteTemplate(template.id)}>
+                              <DeleteOutlineIcon fontSize="small" />
+                            </IconButton>
+                          </Box>
                         </Box>
                       </Box>
                     ))
@@ -702,12 +649,12 @@ const Topbar: React.FC<AddTransactionProps> = ({ onTransactionAdded, transaction
                 )}
               </Box>
               <Box sx={templateList}>
-                {templates.length === 0 ? (
+                {favoriteTemplates.length === 0 ? (
                   <Typography variant="body2" sx={{ color: '#a3a3a3' }}>
-                    Save a quick-add draft as a template to start building your favorites list.
+                    Approve a suggestion or save a quick-add draft to start building your favorites list.
                   </Typography>
                 ) : (
-                  templates.map((template) => (
+                  favoriteTemplates.map((template) => (
                     <Box key={template.id} sx={templateCard}>
                       <Typography variant="subtitle1" sx={{ color: '#f2f2f2', fontWeight: 700 }}>
                         {template.name}
@@ -720,15 +667,17 @@ const Topbar: React.FC<AddTransactionProps> = ({ onTransactionAdded, transaction
                         <Chip label={template.modeOfPayment} size="small" sx={{ backgroundColor: '#374151', color: '#fff' }} />
                       </Box>
                       <Box sx={templateCardActions}>
-                        <Button variant="contained" sx={{ ...buttonStyle, marginTop: 0, width: 'auto' }} onClick={() => applyTemplate(template)}>
+                        <Button variant="contained" sx={{ ...buttonStyle, marginTop: 0, width: 'auto', minWidth: '112px' }} onClick={() => submitTemplateNow(template)}>
                           Use Now
                         </Button>
-                        <Button variant="text" sx={{ color: '#f2f2f2' }} onClick={() => editTemplate(template)}>
-                          Edit
-                        </Button>
-                        <Button variant="text" sx={{ color: '#ef4444' }} onClick={() => deleteTemplate(template.id)}>
-                          Delete
-                        </Button>
+                        <Box sx={{ display: 'flex', alignItems: 'center', gap: 0.25, marginLeft: 'auto' }}>
+                          <IconButton aria-label={`edit ${template.name}`} size="small" sx={{ color: '#f2f2f2' }} onClick={() => editTemplate(template)}>
+                            <EditOutlinedIcon fontSize="small" />
+                          </IconButton>
+                          <IconButton aria-label={`delete ${template.name}`} size="small" sx={{ color: '#ef4444' }} onClick={() => deleteTemplate(template.id)}>
+                            <DeleteOutlineIcon fontSize="small" />
+                          </IconButton>
+                        </Box>
                       </Box>
                     </Box>
                   ))
@@ -741,27 +690,20 @@ const Topbar: React.FC<AddTransactionProps> = ({ onTransactionAdded, transaction
       <Dialog
         open={open}
         onClose={handleClose}
-        fullScreen={isMobile}
+        fullScreen={false}
         fullWidth
         maxWidth="xs"
         PaperProps={{
-          sx: isMobile
-            ? {
-              backgroundColor: '#1c1917',
-              color: '#f2f2f2',
-              display: 'flex',
-              flexDirection: 'column',
-            }
-            : {
-              backgroundColor: '#1c1917',
-              color: '#f2f2f2',
-              borderRadius: '24px',
-            },
+          sx: {
+            backgroundColor: '#1c1917',
+            color: '#f2f2f2',
+            borderRadius: '24px',
+          },
         }}
       >
         <DialogContent
           sx={{
-            padding: isMobile ? 0 : 3,
+            padding: 3,
             display: 'flex',
             flexDirection: 'column',
             flex: 1,
@@ -769,9 +711,9 @@ const Topbar: React.FC<AddTransactionProps> = ({ onTransactionAdded, transaction
         >
           <Box
             sx={{
-              paddingX: isMobile ? 2 : 0,
-              paddingTop: isMobile ? 2 : 0,
-              paddingBottom: isMobile ? 1 : 0,
+              paddingX: 0,
+              paddingTop: 0,
+              paddingBottom: 0,
               display: 'flex',
               alignItems: 'center',
               justifyContent: 'space-between',
@@ -779,10 +721,10 @@ const Topbar: React.FC<AddTransactionProps> = ({ onTransactionAdded, transaction
           >
             <Box>
               <Typography variant="h5" sx={{ color: '#f2f2f2', fontWeight: 700 }}>
-                {isMobile ? 'Quick mobile entry' : 'Add transaction'}
+                Add transaction
               </Typography>
               <Typography variant="body2" sx={{ color: '#a3a3a3', marginTop: 0.5 }}>
-                {isMobile ? 'Amount first, then note, then only the details you need.' : 'Fill in the details and save the transaction or favorite.'}
+                Fill in the details and save the transaction or favorite.
               </Typography>
             </Box>
             <IconButton onClick={handleClose} sx={{ color: '#f2f2f2' }}>
@@ -794,261 +736,97 @@ const Topbar: React.FC<AddTransactionProps> = ({ onTransactionAdded, transaction
             sx={{
               flex: 1,
               overflowY: 'auto',
-              paddingX: isMobile ? 2 : 0,
-              paddingBottom: isMobile ? 14 : 0,
+              paddingX: 0,
+              paddingBottom: 0,
             }}
           >
-            {isMobile ? (
-              <>
-                <Box sx={{ marginTop: 1.25 }}>
-                  <Typography variant="body2" sx={{ color: '#a3a3a3', marginBottom: 1 }}>
-                    Entry type
-                  </Typography>
-                  {renderChoiceChips(['Expense', 'Income'], transactionType, (nextValue) => setTransactionType(nextValue as 'Expense' | 'Income'), '#22c55e')}
-                </Box>
-
-                <TextField
-                  sx={{
-                    ...amtTextField,
-                    marginTop: '1.1rem',
-                    '& .MuiOutlinedInput-root': {
-                      ...amtTextField['& .MuiOutlinedInput-root'],
-                      minHeight: '64px',
-                    },
-                  }}
-                  name="amount"
-                  fullWidth
-                  label={<Typography variant="body1" color="#fff">Amount</Typography>}
-                  value={amount === 0 ? '' : amount}
-                  onChange={handleAmountChange}
-                  autoComplete="off"
-                  type="number"
-                />
-
-                <TextField
-                  sx={{
-                    ...amtTextField,
-                    '& .MuiOutlinedInput-root': {
-                      ...amtTextField['& .MuiOutlinedInput-root'],
-                      minHeight: '60px',
-                    },
-                  }}
-                  name="message"
-                  fullWidth
-                  label={<Typography variant="body1" color="#fff">Note</Typography>}
-                  value={message}
-                  onChange={handleMessageChange}
-                  autoComplete="off"
-                  placeholder="Bus, rent, chai, recharge..."
-                />
-
-                <Box sx={{ marginTop: 1.5 }}>
-                  <Typography variant="body2" sx={{ color: '#a3a3a3', marginBottom: 1 }}>
-                    Payment
-                  </Typography>
-                  {renderChoiceChips(modeOfPayment, paymentMethod, setPaymentMethod, '#3b82f6')}
-                </Box>
-
-                <Box sx={{ marginTop: 1.5 }}>
-                  <Typography variant="body2" sx={{ color: '#a3a3a3', marginBottom: 1 }}>
-                    Category
-                  </Typography>
-                  {renderChoiceChips(mobileCategoryShortcuts, category, setCategory, '#ef4444')}
-                </Box>
-
-                <Box sx={{ marginTop: 1.5 }}>
-                  <Typography variant="body2" sx={{ color: '#a3a3a3', marginBottom: 1 }}>
-                    Salary category
-                  </Typography>
-                  {renderChoiceChips(salaryCat, salCat, setSalCat, '#8b5cf6')}
-                </Box>
-
-                <Accordion
-                  expanded={mobileAdvancedOpen}
-                  onChange={(_, expanded) => setMobileAdvancedOpen(expanded)}
-                  disableGutters
-                  sx={{
-                    marginTop: 2,
-                    backgroundColor: '#0c0a09',
-                    color: '#f2f2f2',
-                    border: '1px solid #292524',
-                    borderRadius: '18px !important',
-                    boxShadow: 'none',
-                    '&::before': { display: 'none' },
-                  }}
+            <Box>
+              <CustomFormControlRadio>
+                <FormLabel component="legend">Income or Expense</FormLabel>
+                <RadioGroup
+                  row
+                  aria-labelledby="demo-row-radio-buttons-group-label"
+                  name="row-radio-buttons-group"
+                  value={transactionType}
+                  onChange={handleTransactionTypeChange}
                 >
-                  <AccordionSummary expandIcon={<ExpandMoreIcon sx={{ color: '#f2f2f2' }} />}>
-                    <Box>
-                      <Typography variant="subtitle1" sx={{ fontWeight: 700 }}>
-                        More details
-                      </Typography>
-                      <Typography variant="body2" sx={{ color: '#a3a3a3' }}>
-                        Split amount and full fallback selectors
-                      </Typography>
-                    </Box>
-                  </AccordionSummary>
-                  <AccordionDetails sx={{ paddingTop: 0 }}>
-                    <TextField
-                      sx={amtTextField}
-                      name="split-amount"
-                      fullWidth
-                      label={<Typography variant="body1" color="#fff">Split Amount</Typography>}
-                      value={splitAmount === 0 ? '' : splitAmount}
-                      onChange={handleSplitAmountChange}
-                      autoComplete="off"
-                      type="number"
-                    />
+                  <FormControlLabel value="Income" control={<Radio />} label="Income" />
+                  <FormControlLabel value="Expense" control={<Radio />} label="Expense" />
+                </RadioGroup>
+              </CustomFormControlRadio>
 
-                    <CustomFormControl fullWidth>
-                      <InputLabel>Select Category</InputLabel>
-                      <Select value={category} label="Select Category" onChange={handleCategoryChange}>
-                        {categories.map((categoryOption, index) => (
-                          <MenuItem key={index} value={categoryOption}>
-                            {categoryOption}
-                          </MenuItem>
-                        ))}
-                      </Select>
-                    </CustomFormControl>
+              <CustomFormControl fullWidth>
+                <InputLabel>Select Category</InputLabel>
+                <Select value={category} label="Select Category" onChange={handleCategoryChange}>
+                  {categories.map((categoryOption, index) => (
+                    <MenuItem key={index} value={categoryOption}>
+                      {categoryOption}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </CustomFormControl>
 
-                    <CustomFormControl fullWidth>
-                      <InputLabel>Mode Of Payment</InputLabel>
-                      <Select value={paymentMethod} label="Mode Of Payment" onChange={handlePaymentChange}>
-                        {modeOfPayment.map((pay, index) => (
-                          <MenuItem key={index} value={pay}>
-                            {pay}
-                          </MenuItem>
-                        ))}
-                      </Select>
-                    </CustomFormControl>
+              <CustomFormControl fullWidth>
+                <InputLabel>Mode Of Payment</InputLabel>
+                <Select value={paymentMethod} label="Mode Of Payment" onChange={handlePaymentChange}>
+                  {modeOfPayment.map((pay, index) => (
+                    <MenuItem key={index} value={pay}>
+                      {pay}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </CustomFormControl>
 
-                    <CustomFormControl fullWidth>
-                      <InputLabel>Salary Category</InputLabel>
-                      <Select value={salCat} label="Salary Category" onChange={handleSalaryChange}>
-                        {salaryCat.map((salaryOption, index) => (
-                          <MenuItem key={index} value={salaryOption}>
-                            {salaryOption}
-                          </MenuItem>
-                        ))}
-                      </Select>
-                    </CustomFormControl>
-                  </AccordionDetails>
-                </Accordion>
-              </>
-            ) : (
-              <Box>
-                <CustomFormControlRadio>
-                  <FormLabel component="legend">Income or Expense</FormLabel>
-                  <RadioGroup
-                    row
-                    aria-labelledby="demo-row-radio-buttons-group-label"
-                    name="row-radio-buttons-group"
-                    value={transactionType}
-                    onChange={handleTransactionTypeChange}
-                  >
-                    <FormControlLabel value="Income" control={<Radio />} label="Income" />
-                    <FormControlLabel value="Expense" control={<Radio />} label="Expense" />
-                  </RadioGroup>
-                </CustomFormControlRadio>
+              <TextField
+                sx={amtTextField}
+                name="amount"
+                fullWidth
+                label={<Typography variant="body1" color="#fff">Amount</Typography>}
+                value={amount === 0 ? '' : amount}
+                onChange={handleAmountChange}
+                autoComplete="off"
+                type="number"
+              />
 
-                <CustomFormControl fullWidth>
-                  <InputLabel>Select Category</InputLabel>
-                  <Select value={category} label="Select Category" onChange={handleCategoryChange}>
-                    {categories.map((categoryOption, index) => (
-                      <MenuItem key={index} value={categoryOption}>
-                        {categoryOption}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </CustomFormControl>
+              <TextField
+                sx={amtTextField}
+                name="split-amount"
+                fullWidth
+                label={<Typography variant="body1" color="#fff">Split Amount</Typography>}
+                value={splitAmount === 0 ? '' : splitAmount}
+                onChange={handleSplitAmountChange}
+                autoComplete="off"
+                type="number"
+              />
 
-                <CustomFormControl fullWidth>
-                  <InputLabel>Mode Of Payment</InputLabel>
-                  <Select value={paymentMethod} label="Mode Of Payment" onChange={handlePaymentChange}>
-                    {modeOfPayment.map((pay, index) => (
-                      <MenuItem key={index} value={pay}>
-                        {pay}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </CustomFormControl>
+              <TextField
+                sx={amtTextField}
+                name="message"
+                fullWidth
+                label={<Typography variant="body1" color="#fff">Message</Typography>}
+                value={message}
+                onChange={handleMessageChange}
+                autoComplete="off"
+              />
 
-                <TextField
-                  sx={amtTextField}
-                  name="amount"
-                  fullWidth
-                  label={<Typography variant="body1" color="#fff">Amount</Typography>}
-                  value={amount === 0 ? '' : amount}
-                  onChange={handleAmountChange}
-                  autoComplete="off"
-                  type="number"
-                />
+              <CustomFormControl fullWidth>
+                <InputLabel>Salary Category</InputLabel>
+                <Select value={salCat} label="Salary Category" onChange={handleSalaryChange}>
+                  {salaryCat.map((salaryOption, index) => (
+                    <MenuItem key={index} value={salaryOption}>
+                      {salaryOption}
+                    </MenuItem>
+                  ))}
+                </Select>
+              </CustomFormControl>
 
-                <TextField
-                  sx={amtTextField}
-                  name="split-amount"
-                  fullWidth
-                  label={<Typography variant="body1" color="#fff">Split Amount</Typography>}
-                  value={splitAmount === 0 ? '' : splitAmount}
-                  onChange={handleSplitAmountChange}
-                  autoComplete="off"
-                  type="number"
-                />
-
-                <TextField
-                  sx={amtTextField}
-                  name="message"
-                  fullWidth
-                  label={<Typography variant="body1" color="#fff">Message</Typography>}
-                  value={message}
-                  onChange={handleMessageChange}
-                  autoComplete="off"
-                />
-
-                <CustomFormControl fullWidth>
-                  <InputLabel>Salary Category</InputLabel>
-                  <Select value={salCat} label="Salary Category" onChange={handleSalaryChange}>
-                    {salaryCat.map((salaryOption, index) => (
-                      <MenuItem key={index} value={salaryOption}>
-                        {salaryOption}
-                      </MenuItem>
-                    ))}
-                  </Select>
-                </CustomFormControl>
-
-                <Box sx={modalActions}>
-                  <Button variant="contained" sx={modalPrimaryButton} onClick={handleAddTransaction}>
-                    Add Transaction
-                  </Button>
-                  <Button variant="outlined" sx={modalSecondaryButton} onClick={saveModalDraftAsTemplate}>
-                    Save As Favorite
-                  </Button>
-                </Box>
-              </Box>
-            )}
-          </Box>
-
-          {isMobile && (
-            <Box
-              sx={{
-                position: 'sticky',
-                bottom: 0,
-                left: 0,
-                right: 0,
-                padding: 2,
-                backgroundColor: '#1c1917',
-                borderTop: '1px solid #292524',
-              }}
-            >
               <Box sx={modalActions}>
                 <Button variant="contained" sx={modalPrimaryButton} onClick={handleAddTransaction}>
                   Add Transaction
                 </Button>
-                <Button variant="outlined" sx={modalSecondaryButton} onClick={saveModalDraftAsTemplate}>
-                  Save As Favorite
-                </Button>
               </Box>
             </Box>
-          )}
+          </Box>
         </DialogContent>
       </Dialog>
       <Snackbar

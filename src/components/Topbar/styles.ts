@@ -104,24 +104,24 @@ export const templateCardActions = {
     display: 'flex',
     gap: '0.5rem',
     marginTop: '0.75rem',
-    flexWrap: 'wrap',
+    flexWrap: 'nowrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
 }
 
 export const modalActions = {
     display: 'grid',
-    gridTemplateColumns: '1fr 1fr',
+    gridTemplateColumns: '1fr',
     gap: '0.75rem',
     marginTop: '1.25rem',
     alignItems: 'stretch',
-    "@media (max-width:540px)": {
-        gridTemplateColumns: '1fr',
-    },
 }
 
 export const modalPrimaryButton = {
     background: '#22c55e',
     color: '#052e16',
     fontWeight: 700,
+    width: '100%',
     minHeight: '56px',
     borderRadius: '18px',
     padding: '0.85rem 1rem',

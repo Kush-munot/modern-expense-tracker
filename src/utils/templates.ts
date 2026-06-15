@@ -36,6 +36,41 @@ function slugify(value: string): string {
   return normalizeTemplateName(value).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/(^-|-$)/g, '');
 }
 
+export function areTemplatesEquivalent(left: TransactionTemplate, right: TransactionTemplate): boolean {
+  return (
+    normalizeTemplateName(left.name).toLowerCase() === normalizeTemplateName(right.name).toLowerCase() &&
+    normalizeTemplateName(left.message).toLowerCase() === normalizeTemplateName(right.message).toLowerCase() &&
+    left.category === right.category &&
+    left.modeOfPayment === right.modeOfPayment &&
+    left.salaryBifercationCat === right.salaryBifercationCat &&
+    left.transactionType === right.transactionType
+  );
+}
+
+export function dedupeTemplates(templates: TransactionTemplate[]): TransactionTemplate[] {
+  return templates.reduce<TransactionTemplate[]>((acc, template) => {
+    const duplicateIndex = acc.findIndex((existing) => areTemplatesEquivalent(existing, template));
+
+    if (duplicateIndex === -1) {
+      acc.push(template);
+      return acc;
+    }
+
+    const existing = acc[duplicateIndex];
+    if (template.isFavorite && !existing.isFavorite) {
+      acc[duplicateIndex] = template;
+      return acc;
+    }
+
+    if (!template.isFavorite && existing.isFavorite) {
+      return acc;
+    }
+
+    acc[duplicateIndex] = template.usageCount >= existing.usageCount ? template : existing;
+    return acc;
+  }, []);
+}
+
 export function buildManualTemplate(input: BuildManualTemplateInput): TransactionTemplate {
   const normalizedName = normalizeTemplateName(input.name || input.message || 'New Template');
   const now = new Date().toISOString();

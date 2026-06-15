@@ -1,0 +1,72 @@
+[
+  {
+    "id": "favorite-rent",
+    "name": "Rent",
+    "transactionType": "Expense",
+    "amount": 15000,
+    "category": "Utilities & Bills",
+    "modeOfPayment": "Credit Card",
+    "salaryBifercationCat": "Needs",
+    "message": "Rent",
+    "isFavorite": true,
+    "source": "manual",
+    "usageCount": 0,
+    "lastUsedAt": "2026-06-15T00:00:00.000Z"
+  },
+  {
+    "id": "favorite-sip",
+    "name": "SIP",
+    "transactionType": "Expense",
+    "amount": 25000,
+    "category": "Investments",
+    "modeOfPayment": "UPI",
+    "salaryBifercationCat": "Investments",
+    "message": "SIP",
+    "isFavorite": true,
+    "source": "manual",
+    "usageCount": 0,
+    "lastUsedAt": "2026-06-15T00:00:00.000Z"
+  },
+  {
+    "id": "favorite-milk-and-bananas",
+    "name": "Milk and Bananas",
+    "transactionType": "Expense",
+    "amount": 39,
+    "category": "Food & Beverages",
+    "modeOfPayment": "Credit Card",
+    "salaryBifercationCat": "Needs",
+    "message": "Milk and Bananas",
+    "isFavorite": true,
+    "source": "manual",
+    "usageCount": 0,
+    "lastUsedAt": "2026-06-15T00:00:00.000Z"
+  },
+  {
+    "id": "favorite-auto",
+    "name": "Auto",
+    "transactionType": "Expense",
+    "amount": null,
+    "category": "Transportation",
+    "modeOfPayment": "UPI",
+    "salaryBifercationCat": "Trips",
+    "message": "Auto",
+    "isFavorite": true,
+    "source": "manual",
+    "usageCount": 0,
+    "lastUsedAt": "2026-06-15T00:00:00.000Z"
+  },
+  {
+    "id": "favorite-bus",
+    "name": "Bus",
+    "transactionType": "Expense",
+    "amount": null,
+    "category": "Transportation",
+    "modeOfPayment": "Credit Card",
+    "salaryBifercationCat": "Needs",
+    "message": "Bus",
+    "isFavorite": true,
+    "source": "manual",
+    "usageCount": 0,
+    "lastUsedAt": "2026-06-15T00:00:00.000Z"
+  }
+]

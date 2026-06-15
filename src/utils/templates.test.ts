@@ -3,10 +3,12 @@ import assert from 'node:assert/strict';
 
 import type { TransactionData } from '../types/transaction';
 import {
+  areTemplatesEquivalent,
   buildManualTemplate,
+  dedupeTemplates,
   deriveSuggestedTemplates,
   normalizeTemplateName,
-} from './templates';
+} from './templates.ts';
 
 test('normalizeTemplateName trims extra whitespace', () => {
   assert.equal(normalizeTemplateName('  Bus   to   PG  '), 'Bus to PG');
@@ -72,4 +74,29 @@ test('deriveSuggestedTemplates returns the most frequent historical templates', 
   assert.equal(templates[0].name, 'Bus to PG');
   assert.equal(templates[0].usageCount, 2);
   assert.equal(templates[0].source, 'suggested');
+});
+
+test('dedupeTemplates prefers favorite templates over equivalent suggestions', () => {
+  const favorite = buildManualTemplate({
+    name: 'Bus to PG',
+    amount: 30,
+    category: 'Transportation',
+    modeOfPayment: 'Credit Card',
+    salaryBifercationCat: 'Needs',
+    message: 'Bus to PG',
+  });
+
+  const suggestion = {
+    ...favorite,
+    id: 'suggested-bus-to-pg',
+    isFavorite: false,
+    source: 'suggested' as const,
+    usageCount: 12,
+  };
+
+  assert.equal(areTemplatesEquivalent(favorite, suggestion), true);
+
+  const deduped = dedupeTemplates([suggestion, favorite]);
+  assert.equal(deduped.length, 1);
+  assert.equal(deduped[0].isFavorite, true);
 });
