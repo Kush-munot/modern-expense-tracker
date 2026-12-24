@@ -3,7 +3,7 @@
 import Topbar from "@/components/Topbar/Topbar";
 import "./page.css";
 import React from "react";
-import TransactionAndAnalytics from "@/components/TransactionAnd Analytics/Analytics";
+import Dashboard from "@/components/Dashboard/Dashboard";
 
 
 
@@ -35,7 +35,7 @@ export default function Home() {
   return (
     <div className="page">
       <Topbar onTransactionAdded={handleAddTransaction} transactions={sheetData} />
-      <TransactionAndAnalytics allTransactions={sheetData}/>
+      <Dashboard rawTransactions={sheetData} />
     </div>
   );
 }

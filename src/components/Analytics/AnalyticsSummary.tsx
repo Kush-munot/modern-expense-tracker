@@ -1,33 +1,49 @@
 import React from 'react';
-import { Card, CardContent, Typography, Grid, Box, Chip } from '@mui/material';
-import { TrendingUp, TrendingDown, AccountBalance, Assessment, CreditCard, CompareArrows, Toll } from '@mui/icons-material';
-import CardComponent from '../CardComponent/CardComponent';
+import { Badge } from '@astryxdesign/core/Badge';
+import { Card } from '@astryxdesign/core/Card';
+import { Grid } from '@astryxdesign/core/Grid';
+import { Heading } from '@astryxdesign/core/Heading';
+import { HStack } from '@astryxdesign/core/HStack';
+import { VStack } from '@astryxdesign/core/VStack';
 import { TransactionData, BASE_MONTHLY_INCOME } from '../../types/transaction';
-import { calculateAverageDailyExpense } from '../../utils/analytics';
+import {
+  calculateAverageDailyExpense,
+  calculateSavingsRate,
+  isSavedOutflow,
+  sumIncomeRows,
+  sumInvested,
+  sumSavings,
+  sumSpend,
+} from '../../utils/analytics';
+import { formatPercent, formatRupees } from '../../utils/format';
+import { KpiTile } from '../Dashboard/KpiTile';
 
 interface AnalyticsSummaryProps {
   transactions: TransactionData[];
+  baseIncome?: number;
+  periodDays?: number;
 }
 
-const AnalyticsSummary: React.FC<AnalyticsSummaryProps> = ({ transactions }) => {
+const MAIN_PAYMENT_MODES = ['Credit Card', 'UPI', 'Cash'];
+const SAVINGS_TARGET = 20;
+
+const AnalyticsSummary: React.FC<AnalyticsSummaryProps> = ({
+  transactions,
+  baseIncome = BASE_MONTHLY_INCOME,
+  periodDays = 30,
+}) => {
   const analytics = React.useMemo(() => {
-    let totalExpenses = 0;
-    let additionalIncome = 0;
+    const additionalIncome = sumIncomeRows(transactions);
+    const totalExpenses = sumSpend(transactions);
+    const invested = sumInvested(transactions);
+    const savings = sumSavings(transactions);
 
-    transactions.forEach((transaction) => {
-      if (transaction['Expense/Income'] === 'Income') {
-        additionalIncome += transaction.Amount;
-      } else {
-        totalExpenses += transaction.Effective;
-      }
-    });
-
-    const totalIncome = BASE_MONTHLY_INCOME + additionalIncome;
-    const netBalance = totalIncome - totalExpenses;
-    const savingsRate = totalIncome > 0 ? (netBalance / totalIncome) * 100 : 0;
+    const totalIncome = baseIncome + additionalIncome;
+    const netBalance = totalIncome - totalExpenses - invested - savings;
+    const savingsRate = calculateSavingsRate(totalIncome, totalExpenses);
 
     const categoryExpenses = transactions
-      .filter((transaction) => transaction['Expense/Income'] === 'Expense')
+      .filter((transaction) => transaction['Expense/Income'] === 'Expense' && !isSavedOutflow(transaction))
       .reduce((acc, transaction) => {
         acc[transaction.Category] = (acc[transaction.Category] || 0) + transaction.Effective;
         return acc;
@@ -35,170 +51,102 @@ const AnalyticsSummary: React.FC<AnalyticsSummaryProps> = ({ transactions }) => 
 
     const topExpenseCategory = Object.entries(categoryExpenses).sort(([, a], [, b]) => b - a)[0];
 
-    const paymentMethods = transactions.reduce((acc, transaction) => {
-      acc[transaction.ModeOfPayment] = (acc[transaction.ModeOfPayment] || 0) + transaction.Amount;
-      return acc;
-    }, {} as Record<string, number>);
+    const largestExpense = transactions
+      .filter((transaction) => transaction['Expense/Income'] === 'Expense' && !isSavedOutflow(transaction))
+      .reduce<TransactionData | null>(
+        (largest, transaction) => (largest === null || transaction.Effective > largest.Effective ? transaction : largest),
+        null
+      );
+
+    const paymentMethods = transactions
+      .filter((transaction) => transaction['Expense/Income'] === 'Expense')
+      .reduce((acc, transaction) => {
+        acc[transaction.ModeOfPayment] = (acc[transaction.ModeOfPayment] || 0) + transaction.Effective;
+        return acc;
+      }, {} as Record<string, number>);
+
+    const extraModes = Object.keys(paymentMethods)
+      .filter((mode) => mode && !MAIN_PAYMENT_MODES.includes(mode))
+      .sort();
 
     return {
       totalIncome,
-      baseIncome: BASE_MONTHLY_INCOME,
       additionalIncome,
       totalExpenses,
+      invested,
+      savings,
       netBalance,
       topExpenseCategory,
+      largestExpense,
       paymentMethods,
-      avgDailyExpense: calculateAverageDailyExpense(transactions),
+      paymentModes: [...MAIN_PAYMENT_MODES, ...extraModes],
+      avgDailyExpense: calculateAverageDailyExpense(transactions, periodDays),
       transactionCount: transactions.length,
       savingsRate,
-      hasAdditionalIncome: additionalIncome > 0,
     };
-  }, [transactions]);
+  }, [transactions, baseIncome, periodDays]);
 
-  const cardStyle = {
-    backgroundColor: '#1c1917',
-    color: '#f2f2f2',
-    borderRadius: '15px',
-    height: '100%',
-  };
+  const incomeHint =
+    analytics.additionalIncome > 0
+      ? `${formatRupees(baseIncome)} salary + ${formatRupees(analytics.additionalIncome)} extra`
+      : 'Base salary';
 
   return (
-    <Box sx={{ padding: 2 }}>
-      <Grid container spacing={3}>
-        <Grid item xs={12} sm={6} md={3}>
-          <Card sx={cardStyle}>
-            <CardContent>
-              <Box display="flex" alignItems="center" justifyContent="space-between">
-                <Box>
-                  <Typography variant="h6" color="#a3a3a3">
-                    Total Income {analytics.hasAdditionalIncome ? `(₹${analytics.baseIncome.toLocaleString()} + ₹${analytics.additionalIncome.toLocaleString()})` : '(Base)'}
-                  </Typography>
-                  <Typography variant="h4" fontWeight="bold" color="#22c55e">
-                    ₹{analytics.totalIncome.toLocaleString()}
-                  </Typography>
-                </Box>
-                <TrendingUp sx={{ color: '#22c55e' }} />
-              </Box>
-            </CardContent>
-          </Card>
-        </Grid>
-
-        <Grid item xs={12} sm={6} md={3}>
-          <Card sx={cardStyle}>
-            <CardContent>
-              <Box display="flex" alignItems="center" justifyContent="space-between">
-                <Box>
-                  <Typography variant="h6" color="#a3a3a3">
-                    Total Expenses
-                  </Typography>
-                  <Typography variant="h4" fontWeight="bold" color="#ef4444">
-                    ₹{analytics.totalExpenses.toLocaleString()}
-                  </Typography>
-                </Box>
-                <TrendingDown sx={{ color: '#ef4444' }} />
-              </Box>
-            </CardContent>
-          </Card>
-        </Grid>
-
-        <Grid item xs={12} sm={6} md={3}>
-          <Card sx={cardStyle}>
-            <CardContent>
-              <Box display="flex" alignItems="center" justifyContent="space-between">
-                <Box>
-                  <Typography variant="h6" color="#a3a3a3">
-                    Net Balance
-                  </Typography>
-                  <Typography
-                    variant="h4"
-                    fontWeight="bold"
-                    color={analytics.netBalance >= 0 ? '#22c55e' : '#ef4444'}
-                  >
-                    ₹{analytics.netBalance.toLocaleString()}
-                  </Typography>
-                </Box>
-                <AccountBalance sx={{ color: analytics.netBalance >= 0 ? '#22c55e' : '#ef4444' }} />
-              </Box>
-            </CardContent>
-          </Card>
-        </Grid>
-
-        <Grid item xs={12} sm={6} md={3}>
-          <Card sx={cardStyle}>
-            <CardContent>
-              <Box display="flex" alignItems="center" justifyContent="space-between">
-                <Box>
-                  <Typography variant="h6" color="#a3a3a3">
-                    Savings Rate
-                  </Typography>
-                  <Typography
-                    variant="h4"
-                    fontWeight="bold"
-                    color={analytics.savingsRate >= 0 ? '#22c55e' : '#ef4444'}
-                  >
-                    {analytics.savingsRate.toFixed(1)}%
-                  </Typography>
-                </Box>
-                <Assessment sx={{ color: '#3b82f6' }} />
-              </Box>
-            </CardContent>
-          </Card>
-        </Grid>
-
-        <Grid item xs={12}>
-          <Grid container spacing={3}>
-            <Grid item xs={12} sm={6} md={4}>
-              <CardComponent
-                label="Credit Card Expense"
-                icon={CreditCard}
-                amount={`₹${(analytics.paymentMethods['Credit Card'] || 0).toLocaleString()}`}
-                description="Spent on current-cycle purchases via Credit Card"
-              />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4}>
-              <CardComponent
-                label="UPI Expenses"
-                icon={CompareArrows}
-                amount={`₹${(analytics.paymentMethods['UPI'] || 0).toLocaleString()}`}
-                description="Spent on current-cycle purchases via UPI"
-              />
-            </Grid>
-            <Grid item xs={12} sm={6} md={4}>
-              <CardComponent
-                label="Cash Expenses"
-                icon={Toll}
-                amount={`₹${(analytics.paymentMethods['Cash'] || 0).toLocaleString()}`}
-                description="Spent on current-cycle purchases via Cash"
-              />
-            </Grid>
-          </Grid>
-        </Grid>
-
-        <Grid item xs={12}>
-          <Card sx={cardStyle}>
-            <CardContent>
-              <Typography variant="h6" fontWeight="bold" sx={{ color: '#22c55e', marginBottom: 2 }}>
-                Key Insights
-              </Typography>
-              <Box sx={{ display: 'flex', flexWrap: 'wrap', gap: 1.5 }}>
-                <Chip
-                  label={`${analytics.topExpenseCategory?.[0] || 'No top category'}: ₹${analytics.topExpenseCategory?.[1]?.toLocaleString() || 0}`}
-                  sx={{ backgroundColor: '#7f1d1d', color: '#fff' }}
-                />
-                <Chip
-                  label={`Average daily expense: ₹${analytics.avgDailyExpense.toFixed(0)}`}
-                  sx={{ backgroundColor: '#18181b', color: '#f2f2f2' }}
-                />
-                <Chip
-                  label={`Transactions this cycle: ${analytics.transactionCount}`}
-                  sx={{ backgroundColor: '#18181b', color: '#f2f2f2' }}
-                />
-              </Box>
-            </CardContent>
-          </Card>
-        </Grid>
+    <VStack gap={3}>
+      <Grid columns={{ minWidth: 240, repeat: 'fit' }} gap={3}>
+        <KpiTile label="Income" value={formatRupees(analytics.totalIncome)} hint={incomeHint} />
+        <KpiTile label="Expenses" value={formatRupees(analytics.totalExpenses)} hint="Without savings and investments" />
+        <KpiTile
+          label="Net balance"
+          value={formatRupees(analytics.netBalance)}
+          hint="Left after spending, investments and FDs"
+          badge={analytics.netBalance >= 0 ? { label: 'Positive', variant: 'success' } : { label: 'Overspent', variant: 'error' }}
+        />
+        <KpiTile
+          label="Savings rate"
+          value={formatPercent(analytics.savingsRate, 1)}
+          hint="Income not spent: FDs, investments and what is left"
+          badge={
+            analytics.savingsRate >= SAVINGS_TARGET
+              ? { label: `Above ${SAVINGS_TARGET}% target`, variant: 'success' }
+              : { label: `Below ${SAVINGS_TARGET}% target`, variant: 'error' }
+          }
+        />
       </Grid>
-    </Box>
+
+      <Grid columns={{ minWidth: 240, repeat: 'fit' }} gap={3}>
+        {analytics.paymentModes.map((mode) => (
+          <KpiTile
+            key={mode}
+            label={`${mode} spend`}
+            value={formatRupees(analytics.paymentMethods[mode] || 0)}
+            hint={`Paid with ${mode} in this period, after splits`}
+          />
+        ))}
+      </Grid>
+
+      <Card>
+        <VStack gap={2}>
+          <Heading level={3}>Key insights</Heading>
+          <HStack gap={2} wrap="wrap">
+            <Badge
+              label={`Top category: ${analytics.topExpenseCategory ? `${analytics.topExpenseCategory[0]} ${formatRupees(analytics.topExpenseCategory[1])}` : 'none yet'}`}
+              variant="red"
+            />
+            {analytics.largestExpense ? (
+              <Badge
+                label={`Largest: ${formatRupees(analytics.largestExpense.Effective)} ${analytics.largestExpense.Message || analytics.largestExpense.Category}`}
+                variant="orange"
+              />
+            ) : null}
+            <Badge label={`Average daily spend: ${formatRupees(analytics.avgDailyExpense)}`} variant="neutral" />
+            <Badge label={`Invested: ${formatRupees(analytics.invested)}`} variant="blue" />
+            <Badge label={`Saved in FDs: ${formatRupees(analytics.savings)}`} variant="green" />
+            <Badge label={`Transactions: ${analytics.transactionCount}`} variant="neutral" />
+          </HStack>
+        </VStack>
+      </Card>
+    </VStack>
   );
 };
 
