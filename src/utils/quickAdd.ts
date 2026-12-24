@@ -32,6 +32,8 @@ const SALARY_CATEGORY_ALIASES: Array<{ phrase: string; value: string }> = [
   { phrase: 'parents fund', value: 'Parents Fund' },
   { phrase: 'investments', value: 'Investments' },
   { phrase: 'investment', value: 'Investments' },
+  { phrase: 'savings', value: 'Savings' },
+  { phrase: 'saving', value: 'Savings' },
   { phrase: 'needs', value: 'Needs' },
   { phrase: 'wants', value: 'Wants' },
   { phrase: 'trips', value: 'Trips' },
@@ -77,6 +79,11 @@ const KEYWORD_SUGGESTIONS: Array<{
     matchers: ['sip', 'mutual fund', 'stocks', 'investment'],
     category: 'Investments',
     salaryCategory: 'Investments',
+  },
+  {
+    matchers: ['fixed deposit', 'fd'],
+    category: 'Investments',
+    salaryCategory: 'Savings',
   },
   {
     matchers: ['ticket', 'trip', 'travel', 'flight', 'hotel'],

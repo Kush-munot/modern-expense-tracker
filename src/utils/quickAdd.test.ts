@@ -92,6 +92,17 @@ test('buildQuickAddDraft combines parsed input and inferred suggestions into a s
   assert.equal(draft.canSubmit, true);
 });
 
+test('buildQuickAddDraft files a fixed deposit under the Savings bucket', () => {
+  const draft = buildQuickAddDraft('20000 fd upi', []);
+
+  assert.equal(draft.amount, 20000);
+  assert.equal(draft.category, 'Investments');
+  assert.equal(draft.salaryCategory, 'Savings');
+
+  const spoken = buildQuickAddDraft('5000 bonus savings upi', []);
+  assert.equal(spoken.salaryCategory, 'Savings');
+});
+
 test('buildQuickAddDraft respects spoken salary-category and category aliases', () => {
   const draft = buildQuickAddDraft('500 sip investments upi', []);
 

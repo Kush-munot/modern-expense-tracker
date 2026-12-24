@@ -24,7 +24,7 @@ test('getCycleBounds returns a new cycle starting on the 15th', () => {
   assert.equal(cycle.end, '2026-07-14');
 });
 
-test('analyzeCycleChanges identifies major category increases and large transactions', () => {
+test('analyzeCycleChanges identifies the biggest category increases and decreases', () => {
   const transactions: TransactionData[] = [
     {
       Amount: 4000,
@@ -78,8 +78,46 @@ test('analyzeCycleChanges identifies major category increases and large transact
   assert.equal(analysis.previousCycle.id, '2026-04-15_to_2026-05-14');
   assert.equal(analysis.topIncreases[0].category, 'Utilities & Bills');
   assert.equal(analysis.topIncreases[0].delta, 3400);
-  assert.equal(analysis.newCategories[0], 'Travel');
-  assert.equal(analysis.largeTransactions[0].message, 'Internet + recharge');
+  assert.equal(analysis.topIncreases[1].category, 'Travel');
+  assert.equal(analysis.topDecreases[0].category, 'Food & Beverages');
+  assert.equal(analysis.comparedDays, null);
+  assert.equal(analysis.currentTotal, 7000);
+  assert.equal(analysis.previousTotal, 1800);
+});
+
+test('analyzeCycleChanges compares only the same elapsed days when the cycle is still running', () => {
+  const row = (date: string, amount: number, category: string): TransactionData => ({
+    Amount: amount,
+    'Expense/Income': 'Expense',
+    Date: date,
+    ModeOfPayment: 'UPI',
+    Category: category,
+    Message: 'item',
+    SalaryBifercationCat: 'Needs',
+    Minus: 0,
+    Effective: amount,
+  });
+
+  const transactions = [
+    row('6/16/2026', 100, 'Shopping'),
+    row('5/16/2026', 40, 'Shopping'),
+    row('5/20/2026', 500, 'Shopping'),
+    row('5/30/2026', 9000, 'Utilities & Bills'),
+  ];
+
+  const midCycle = new Date(2026, 5, 18);
+  const sameDays = analyzeCycleChanges(transactions, midCycle, midCycle);
+  assert.equal(sameDays.comparedDays, 4);
+  assert.equal(sameDays.previousTotal, 40);
+  assert.equal(sameDays.topIncreases[0].delta, 60);
+  assert.equal(sameDays.topDecreases.length, 0);
+
+  const wholeCycles = analyzeCycleChanges(transactions, midCycle);
+  assert.equal(wholeCycles.previousTotal, 9540);
+
+  const finished = analyzeCycleChanges(transactions, new Date(2026, 5, 20), new Date(2026, 7, 1));
+  assert.equal(finished.comparedDays, null);
+  assert.equal(finished.previousTotal, 9540);
 });
 
 test('getTransactionsForCycle filters the master ledger down to the current cycle only', () => {

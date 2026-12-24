@@ -1,6 +1,13 @@
 import type { TransactionData } from '../types/transaction';
-
-const CYCLE_START_DAY = 15;
+import {
+  CYCLE_START_DAY,
+  addDays,
+  addMonths,
+  daysBetweenInclusive,
+  formatDateKey,
+  parseDateKey,
+  parseTransactionDate,
+} from './dates';
 
 export interface CycleBounds {
   id: string;
@@ -15,13 +22,6 @@ export interface CategoryDelta {
   delta: number;
 }
 
-export interface LargeTransactionInsight {
-  message: string;
-  amount: number;
-  category: string;
-  varianceContribution: number;
-}
-
 export interface CycleChangeAnalysis {
   currentCycle: CycleBounds;
   previousCycle: CycleBounds;
@@ -29,33 +29,10 @@ export interface CycleChangeAnalysis {
   previousTransactions: TransactionData[];
   currentTotal: number;
   previousTotal: number;
+  // Days compared when the current cycle is still running; null when whole cycles are compared.
+  comparedDays: number | null;
   topIncreases: CategoryDelta[];
   topDecreases: CategoryDelta[];
-  newCategories: string[];
-  missingCategories: string[];
-  largeTransactions: LargeTransactionInsight[];
-}
-
-function formatDateKey(date: Date): string {
-  const year = date.getFullYear();
-  const month = `${date.getMonth() + 1}`.padStart(2, '0');
-  const day = `${date.getDate()}`.padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
-
-function parseTransactionDate(dateString: string): Date {
-  const parsedDate = new Date(dateString);
-  return new Date(parsedDate.getFullYear(), parsedDate.getMonth(), parsedDate.getDate());
-}
-
-function addDays(date: Date, days: number): Date {
-  const result = new Date(date);
-  result.setDate(result.getDate() + days);
-  return result;
-}
-
-function addMonths(date: Date, months: number): Date {
-  return new Date(date.getFullYear(), date.getMonth() + months, date.getDate());
 }
 
 export function getCycleBounds(referenceDate: Date): CycleBounds {
@@ -112,24 +89,37 @@ function toCategoryDeltas(current: Record<string, number>, previous: Record<stri
   }));
 }
 
+// Compares a cycle with the one before it. With `asOf` inside the current cycle, only the
+// same number of days from the previous cycle count, so a half-finished cycle is not
+// compared with a whole one.
 export function analyzeCycleChanges(
   transactions: TransactionData[],
-  referenceDate = new Date()
+  referenceDate = new Date(),
+  asOf?: Date
 ): CycleChangeAnalysis {
   const currentCycle = getCycleBounds(referenceDate);
   const previousCycle = getPreviousCycleBounds(currentCycle);
 
   const expenses = transactions.filter(isExpense);
   const currentTransactions = getTransactionsForCycle(expenses, currentCycle);
-  const previousTransactions = getTransactionsForCycle(expenses, previousCycle);
+  let previousTransactions = getTransactionsForCycle(expenses, previousCycle);
+  let comparedDays: number | null = null;
+
+  if (asOf) {
+    const asOfKey = formatDateKey(asOf);
+    if (asOfKey >= currentCycle.start && asOfKey <= currentCycle.end) {
+      comparedDays = daysBetweenInclusive(currentCycle.start, asOfKey);
+      const lastPreviousKey = formatDateKey(addDays(parseDateKey(previousCycle.start), comparedDays - 1));
+      previousTransactions = previousTransactions.filter(
+        (transaction) => formatDateKey(parseTransactionDate(transaction.Date)) <= lastPreviousKey
+      );
+    }
+  }
 
   const currentTotal = currentTransactions.reduce((sum, transaction) => sum + transaction.Effective, 0);
   const previousTotal = previousTransactions.reduce((sum, transaction) => sum + transaction.Effective, 0);
-  const varianceBase = Math.abs(currentTotal - previousTotal) || 1;
 
-  const currentByCategory = groupByCategory(currentTransactions);
-  const previousByCategory = groupByCategory(previousTransactions);
-  const categoryDeltas = toCategoryDeltas(currentByCategory, previousByCategory);
+  const categoryDeltas = toCategoryDeltas(groupByCategory(currentTransactions), groupByCategory(previousTransactions));
 
   const topIncreases = categoryDeltas
     .filter((delta) => delta.delta > 0)
@@ -141,25 +131,6 @@ export function analyzeCycleChanges(
     .sort((a, b) => a.delta - b.delta)
     .slice(0, 3);
 
-  const newCategories = categoryDeltas
-    .filter((delta) => delta.previousAmount === 0 && delta.currentAmount > 0)
-    .map((delta) => delta.category);
-
-  const missingCategories = categoryDeltas
-    .filter((delta) => delta.currentAmount === 0 && delta.previousAmount > 0)
-    .map((delta) => delta.category);
-
-  const largeTransactions = currentTransactions
-    .filter((transaction) => transaction.Effective >= 2000)
-    .sort((a, b) => b.Effective - a.Effective)
-    .slice(0, 3)
-    .map((transaction) => ({
-      message: transaction.Message || `${transaction.Category} transaction`,
-      amount: transaction.Effective,
-      category: transaction.Category,
-      varianceContribution: (transaction.Effective / varianceBase) * 100,
-    }));
-
   return {
     currentCycle,
     previousCycle,
@@ -167,10 +138,8 @@ export function analyzeCycleChanges(
     previousTransactions,
     currentTotal,
     previousTotal,
+    comparedDays,
     topIncreases,
     topDecreases,
-    newCategories,
-    missingCategories,
-    largeTransactions,
   };
 }
